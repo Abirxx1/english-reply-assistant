@@ -21,7 +21,10 @@ public class MainActivity extends Activity {
         setup.setOnClickListener(v->showSetup());
         TextView title=new TextView(this); title.setText("  English Reply Assistant");
         title.setTextColor(Color.WHITE); title.setTextSize(17);
-        bar.addView(setup); bar.addView(title);
+        ImageView logo=new ImageView(this); logo.setImageResource(R.drawable.ic_logo);
+        int ls=(int)(40*getResources().getDisplayMetrics().density);
+        bar.addView(logo,new LinearLayout.LayoutParams(ls,ls));
+        bar.addView(title); bar.addView(setup);
         root.addView(bar);
         webView=new WebView(this);
         root.addView(webView,new LinearLayout.LayoutParams(

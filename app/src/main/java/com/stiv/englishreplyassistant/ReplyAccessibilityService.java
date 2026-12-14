@@ -13,86 +13,190 @@ import java.util.*;
 
 public class ReplyAccessibilityService extends AccessibilityService {
     private WindowManager wm;
-    private Button bubble;
-    private ScrollView panel;
-    private LinearLayout panelBody;
+    private ImageButton bubble;
+    private WindowManager.LayoutParams bubbleParams;
+    private LinearLayout panel;
+    private LinearLayout contentBody;
+    private WindowManager.LayoutParams panelParams;
     private String lastMessage="";
     private long lastUpdate=0;
+    private float textScale=1.0f;
     private static final Set<String> CHAT_APPS=new HashSet<>(Arrays.asList(
         "com.whatsapp","com.whatsapp.w4b","com.facebook.orca","com.instagram.android",
         "org.telegram.messenger","com.facebook.katana","com.snapchat.android"));
     private static final Set<String> IGNORE=new HashSet<>(Arrays.asList(
         "type a message","message","send","online","typing...","active now","search","chats","calls","status","camera","voice message","attach","emoji","gif","sticker","seen","delivered","today","yesterday"));
 
-    @Override public void onServiceConnected(){
-        wm=(WindowManager)getSystemService(WINDOW_SERVICE);
-        showBubble();
-    }
+    private int dp(float v){ return (int)(v*getResources().getDisplayMetrics().density); }
+    private int screenW(){ return getResources().getDisplayMetrics().widthPixels; }
+    private int screenH(){ return getResources().getDisplayMetrics().heightPixels; }
+
+    @Override public void onServiceConnected(){ wm=(WindowManager)getSystemService(WINDOW_SERVICE); showBubble(); }
     @Override public void onInterrupt(){}
     @Override public void onDestroy(){ removeView(bubble); removeView(panel); super.onDestroy(); }
-
     private void removeView(View v){ if(v!=null&&wm!=null){ try{wm.removeView(v);}catch(Exception ignored){} } }
 
-    private WindowManager.LayoutParams overlayParams(int w,int h,int gravity,int x,int y){
+    private WindowManager.LayoutParams overlayParams(int w,int h,int x,int y){
         int type=Build.VERSION.SDK_INT>=26?WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY:WindowManager.LayoutParams.TYPE_PHONE;
         WindowManager.LayoutParams p=new WindowManager.LayoutParams(w,h,type,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT);
-        p.gravity=gravity; p.x=x; p.y=y; return p;
+        p.gravity=Gravity.TOP|Gravity.START; p.x=x; p.y=y; return p;
     }
+
     private void showBubble(){
         if(bubble!=null||wm==null) return;
         if(Build.VERSION.SDK_INT>=23&&!Settings.canDrawOverlays(this)) return;
-        bubble=new Button(this); bubble.setText("EN"); bubble.setTextColor(Color.WHITE); bubble.setTextSize(14);
-        GradientDrawable bg=new GradientDrawable(); bg.setShape(GradientDrawable.OVAL); bg.setColor(Color.rgb(13,148,136));
+        bubble=new ImageButton(this);
+        bubble.setImageResource(R.drawable.ic_logo);
+        bubble.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        bubble.setPadding(dp(4),dp(4),dp(4),dp(4));
+        GradientDrawable bg=new GradientDrawable(); bg.setShape(GradientDrawable.OVAL); bg.setColor(Color.WHITE);
+        bg.setStroke(dp(2),Color.rgb(13,148,136));
         bubble.setBackground(bg);
-        int size=(int)(56*getResources().getDisplayMetrics().density);
-        try{ wm.addView(bubble,overlayParams(size,size,Gravity.BOTTOM|Gravity.END,24,360)); }catch(Exception e){ bubble=null; return; }
+        int size=dp(54);
+        bubbleParams=overlayParams(size,size,screenW()-size-dp(12),(int)(screenH()*0.55));
+        try{ wm.addView(bubble,bubbleParams); }catch(Exception e){ bubble=null; return; }
         bubble.setOnClickListener(v->{ if(panel==null) showPanel(); else { removeView(panel); panel=null; } });
+        makeDraggable(bubble,bubbleParams,true);
     }
+
+    // Drag a view by touch; if tapWhenStill, a tap (no real movement) still clicks.
+    private void makeDraggable(final View view,final WindowManager.LayoutParams params,final boolean tapWhenStill){
+        view.setOnTouchListener(new View.OnTouchListener(){
+            float downX,downY; int startX,startY; boolean moved;
+            @Override public boolean onTouch(View v,MotionEvent e){
+                switch(e.getAction()){
+                    case MotionEvent.ACTION_DOWN:
+                        downX=e.getRawX(); downY=e.getRawY(); startX=params.x; startY=params.y; moved=false; return true;
+                    case MotionEvent.ACTION_MOVE:
+                        float dx=e.getRawX()-downX, dy=e.getRawY()-downY;
+                        if(Math.abs(dx)>dp(8)||Math.abs(dy)>dp(8)) moved=true;
+                        if(moved){
+                            params.x=Math.max(0,Math.min(screenW()-dp(40),startX+(int)dx));
+                            params.y=Math.max(0,Math.min(screenH()-dp(60),startY+(int)dy));
+                            try{ wm.updateViewLayout(view,params); }catch(Exception ignored){}
+                        }
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                        if(!moved&&tapWhenStill) v.performClick();
+                        return true;
+                }
+                return false;
+            }
+        });
+    }
+
     private TextView tv(String text,float sp,int color,boolean bold){
-        TextView t=new TextView(this); t.setText(text); t.setTextSize(sp); t.setTextColor(color);
+        TextView t=new TextView(this); t.setText(text); t.setTextSize(sp*textScale); t.setTextColor(color);
         if(bold) t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setPadding(24,12,24,12); return t;
+        t.setPadding(dp(14),dp(6),dp(14),dp(6)); return t;
     }
+    private Button smallBtn(String text){
+        Button b=new Button(this); b.setText(text); b.setAllCaps(false);
+        b.setTextColor(Color.WHITE); b.setBackgroundColor(Color.TRANSPARENT);
+        b.setPadding(dp(8),0,dp(8),0); b.setMinWidth(0); b.setMinimumWidth(0);
+        return b;
+    }
+
     private void showPanel(){
         if(wm==null) return;
         if(Build.VERSION.SDK_INT>=23&&!Settings.canDrawOverlays(this)){
             Toast.makeText(this,"Age 'Display over other apps' permission dao",Toast.LENGTH_LONG).show(); return;
         }
-        panelBody=new LinearLayout(this); panelBody.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg=new GradientDrawable(); bg.setColor(Color.WHITE); bg.setCornerRadius(36);
-        panelBody.setBackground(bg); panelBody.setPadding(16,16,16,24);
-        panel=new ScrollView(this); panel.addView(panelBody);
-        int width=(int)(getResources().getDisplayMetrics().widthPixels*0.92);
-        int height=(int)(getResources().getDisplayMetrics().heightPixels*0.55);
-        WindowManager.LayoutParams p=overlayParams(width,height,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL,0,120);
-        p.flags=WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL;
-        try{ wm.addView(panel,p); }catch(Exception e){ panel=null; return; }
+        panel=new LinearLayout(this); panel.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg=new GradientDrawable(); bg.setColor(Color.WHITE); bg.setCornerRadius(dp(18));
+        bg.setStroke(dp(1),Color.rgb(204,251,241));
+        panel.setBackground(bg);
+
+        // Header: logo + title (drag area) + A- A+ close
+        LinearLayout header=new LinearLayout(this); header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable hbg=new GradientDrawable(); hbg.setColor(Color.rgb(13,148,136));
+        hbg.setCornerRadii(new float[]{dp(18),dp(18),dp(18),dp(18),0,0,0,0});
+        header.setBackground(hbg); header.setPadding(dp(10),dp(6),dp(6),dp(6));
+        ImageView logo=new ImageView(this); logo.setImageResource(R.drawable.ic_logo);
+        header.addView(logo,new LinearLayout.LayoutParams(dp(34),dp(34)));
+        TextView title=new TextView(this); title.setText("  English Reply  ⠿");
+        title.setTextColor(Color.WHITE); title.setTextSize(15); title.setTypeface(Typeface.DEFAULT_BOLD);
+        header.addView(title,new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1));
+        Button minus=smallBtn("A-"), plus=smallBtn("A+"), close=smallBtn("✕");
+        minus.setOnClickListener(v->{ textScale=Math.max(0.8f,textScale-0.1f); fillPanel(); });
+        plus.setOnClickListener(v->{ textScale=Math.min(1.4f,textScale+0.1f); fillPanel(); });
+        close.setOnClickListener(v->{ removeView(panel); panel=null; });
+        header.addView(minus); header.addView(plus); header.addView(close);
+        panel.addView(header);
+
+        ScrollView scroll=new ScrollView(this);
+        contentBody=new LinearLayout(this); contentBody.setOrientation(LinearLayout.VERTICAL);
+        contentBody.setPadding(dp(6),dp(6),dp(6),dp(6));
+        scroll.addView(contentBody);
+        panel.addView(scroll,new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,0,1));
+
+        // Bottom bar: hint + resize handle
+        LinearLayout bottom=new LinearLayout(this); bottom.setOrientation(LinearLayout.HORIZONTAL);
+        bottom.setGravity(Gravity.CENTER_VERTICAL); bottom.setPadding(dp(12),dp(2),dp(4),dp(4));
+        TextView hint=new TextView(this);
+        hint.setText("Uporer bar dhore sorao, corner dhore boro/choto koro");
+        hint.setTextSize(11); hint.setTextColor(Color.GRAY);
+        bottom.addView(hint,new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1));
+        final TextView handle=new TextView(this); handle.setText("↘");
+        handle.setTextSize(26); handle.setTextColor(Color.rgb(13,148,136));
+        handle.setPadding(dp(14),dp(2),dp(14),dp(6));
+        bottom.addView(handle);
+        panel.addView(bottom);
+
+        int width=(int)(screenW()*0.86);
+        int height=(int)(screenH()*0.46);
+        int x=(screenW()-width)/2;
+        int y=Math.max(dp(40),screenH()-height-dp(150));
+        panelParams=overlayParams(width,height,x,y);
+        panelParams.flags=WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL;
+        try{ wm.addView(panel,panelParams); }catch(Exception e){ panel=null; return; }
+
+        makeDraggable(header,panelParams,false);
+        makeDraggable(title,panelParams,false);
+        makeDraggable(logo,panelParams,false);
+        // Resize by dragging the corner handle
+        handle.setOnTouchListener(new View.OnTouchListener(){
+            float downX,downY; int startW,startH;
+            @Override public boolean onTouch(View v,MotionEvent e){
+                switch(e.getAction()){
+                    case MotionEvent.ACTION_DOWN:
+                        downX=e.getRawX(); downY=e.getRawY();
+                        startW=panelParams.width; startH=panelParams.height; return true;
+                    case MotionEvent.ACTION_MOVE:
+                        panelParams.width=Math.max(dp(240),Math.min(screenW()-dp(16),startW+(int)(e.getRawX()-downX)));
+                        panelParams.height=Math.max(dp(220),Math.min((int)(screenH()*0.85),startH+(int)(e.getRawY()-downY)));
+                        try{ wm.updateViewLayout(panel,panelParams); }catch(Exception ignored){}
+                        return true;
+                }
+                return false;
+            }
+        });
         fillPanel();
     }
+
     private void fillPanel(){
-        if(panelBody==null) return;
-        panelBody.removeAllViews();
+        if(contentBody==null) return;
+        contentBody.removeAllViews();
         String msg=lastMessage.isEmpty()?"Chat open koro, ami last English message ta porar chesta korbo.":lastMessage;
-        panelBody.addView(tv("Se bolche:",13,Color.GRAY,true));
-        panelBody.addView(tv(msg,17,Color.BLACK,true));
-        panelBody.addView(tv("Bangla mane / short form:",13,Color.GRAY,true));
-        panelBody.addView(tv(Suggestions.explain(msg),15,Color.DKGRAY,false));
-        panelBody.addView(tv("Ekta reply select koro — auto type hoye jabe:",13,Color.GRAY,true));
+        contentBody.addView(tv("Se bolche:",12,Color.GRAY,true));
+        contentBody.addView(tv(msg,16,Color.BLACK,true));
+        contentBody.addView(tv("Bangla mane / short form:",12,Color.GRAY,true));
+        contentBody.addView(tv(Suggestions.explain(msg),14,Color.DKGRAY,false));
+        contentBody.addView(tv("Ekta reply select koro — auto type hoye jabe:",12,Color.GRAY,true));
         for(final Suggestions.Reply r:Suggestions.forMessage(msg)){
             Button b=new Button(this);
-            b.setText(r.en+"\n"+r.bn); b.setAllCaps(false); b.setTextSize(15);
+            b.setText(r.en+"\n"+r.bn); b.setAllCaps(false); b.setTextSize(14*textScale);
             b.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,LinearLayout.LayoutParams.WRAP_CONTENT);
-            lp.setMargins(16,8,16,8); b.setLayoutParams(lp);
+            lp.setMargins(dp(10),dp(4),dp(10),dp(4)); b.setLayoutParams(lp);
             b.setOnClickListener(v->autoType(r.en));
-            panelBody.addView(b);
+            contentBody.addView(b);
         }
-        Button close=new Button(this); close.setText("Bondho koro"); close.setAllCaps(false);
-        close.setOnClickListener(v->{ removeView(panel); panel=null; });
-        panelBody.addView(close);
     }
+
     private void autoType(String text){
         AccessibilityNodeInfo root=getRootInActiveWindow();
         AccessibilityNodeInfo edit=root==null?null:findEditable(root);
@@ -153,7 +257,6 @@ public class ReplyAccessibilityService extends AccessibilityService {
         List<String> texts=new ArrayList<>();
         collectTexts(root,texts);
         if(texts.isEmpty()) return;
-        // Last long-ish text is usually the latest message; skip short names/labels when possible.
         String candidate=texts.get(texts.size()-1);
         for(int i=texts.size()-1;i>=0;i--){
             String s=texts.get(i);
